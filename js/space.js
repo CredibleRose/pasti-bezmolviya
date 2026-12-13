@@ -118,12 +118,13 @@ export function makeAtmosphere(p, low) {
     uniforms: {
       uPC: p.uni.uPC, uSun: p.uni.uSunW, uR: { value: p.R + p.hMin * 0.25 }, uRa: { value: p.R + p.atm.h }, uH: { value: H },
       uBR: { value: new THREE.Vector3(...p.atm.beta).multiplyScalar(k) }, uBM: { value: p.atm.mie * k }, uG: { value: p.atm.g }, uI: { value: 11 },
+      uAir: { value: new THREE.Vector3(...p.atm.fog).multiplyScalar(0.3) },
     },
     defines: { NS: low ? 8 : 14, NL: low ? 3 : 5 },
     vertexShader: LOGV + `varying vec3 vW; void main(){ vec4 wp = modelMatrix*vec4(position,1.0); vW = wp.xyz; gl_Position = projectionMatrix*viewMatrix*wp;
       #include <logdepthbuf_vertex>
     }`,
-    fragmentShader: LOGF + `uniform vec3 uPC; uniform vec3 uSun; uniform float uR; uniform float uRa; uniform float uH; uniform vec3 uBR; uniform float uBM; uniform float uG; uniform float uI; varying vec3 vW;
+    fragmentShader: LOGF + `uniform vec3 uPC; uniform vec3 uSun; uniform float uR; uniform float uRa; uniform float uH; uniform vec3 uBR; uniform float uBM; uniform float uG; uniform float uI; uniform vec3 uAir; varying vec3 vW;
       vec2 rsi(vec3 ro, vec3 rd, float r){ vec3 oc = ro - uPC; float b = dot(oc,rd); float c = dot(oc,oc) - r*r; float h = b*b - c; if(h < 0.0) return vec2(1e9,-1e9); h = sqrt(h); return vec2(-b-h, -b+h); }
       void main(){
         #include <logdepthbuf_fragment>
@@ -140,7 +141,7 @@ export function makeAtmosphere(p, low) {
           vec2 tl = rsi(p, uSun, uRa); float dl = max(tl.y,0.0)/float(NL); float lR = 0.0, lM = 0.0; bool sh = false;
           vec2 tg = rsi(p, uSun, uR); if(tg.x > 0.0) sh = true;
           for(int j=0;j<NL;j++){ vec3 q = p + uSun*dl*(float(j)+0.5); float hq = length(q - uPC) - uR; lR += exp(-max(hq,0.0)/uH)*dl; lM += exp(-max(hq,0.0)/(uH*0.3))*dl; }
-          if(!sh){ vec3 att = exp(-(uBR*(oR+lR) + uBM*1.1*(oM+lM))); sR += dR*att; sM += dM*att; }
+          vec3 att = exp(-(uBR*(oR+lR) + uBM*1.1*(oM+lM))); float lf = sh ? 0.07 : 1.0; sR += dR*att*lf; sM += dM*att*lf;
         }
         float mu = dot(rd, uSun); float g = uG;
         float pR = 3.0/(16.0*3.14159)*(1.0+mu*mu);
@@ -148,6 +149,7 @@ export function makeAtmosphere(p, low) {
         vec3 col = uI*(sR*uBR*pR + sM*uBM*pM);
         vec3 tr = exp(-(uBR*oR + uBM*1.1*oM));
         float a = clamp(1.0 - dot(tr, vec3(0.3333)), 0.0, 1.0);
+        col += uAir*a*(1.2 - 0.6*a);
         gl_FragColor = vec4(min(col, vec3(30.0)), a);
       }`
   });
@@ -155,29 +157,47 @@ export function makeAtmosphere(p, low) {
   return m;
 }
 
-/* ---------- cloud layer ---------- */
+/* ---------- cloud layer: warped noise, self-shadow toward the sun, sunset tint ---------- */
 export function makeClouds(p) {
   const r = p.R + p.clouds.alt;
   const mat = new THREE.ShaderMaterial({
     ...PREMUL, side: THREE.DoubleSide,
-    uniforms: { uSun: p.uni.uSunW, uTime: p.uni.uTime, uCov: { value: p.clouds.cov }, uR: { value: r } },
+    uniforms: { uSun: p.uni.uSunW, uSunL: p.uni.uSunL, uPC: p.uni.uPC, uTime: p.uni.uTime, uCov: { value: p.clouds.cov }, uR: { value: r }, uTint: { value: new THREE.Vector3(...p.atm.fog) } },
     vertexShader: LOGV + `varying vec3 vL; varying vec3 vDW; varying vec3 vW; void main(){ vL = position; vDW = normalize(mat3(modelMatrix)*position); vec4 wp = modelMatrix*vec4(position,1.0); vW = wp.xyz; gl_Position = projectionMatrix*viewMatrix*wp;
       #include <logdepthbuf_vertex>
     }`,
-    fragmentShader: LOGF + `uniform vec3 uSun; uniform float uTime; uniform float uCov; uniform float uR; varying vec3 vL; varying vec3 vDW; varying vec3 vW; ${GLSL_NOISE}
+    fragmentShader: LOGF + `uniform vec3 uSun; uniform vec3 uSunL; uniform vec3 uPC; uniform float uTime; uniform float uCov; uniform float uR; uniform vec3 uTint; varying vec3 vL; varying vec3 vDW; varying vec3 vW; ${GLSL_NOISE}
       void main(){
         #include <logdepthbuf_fragment>
-        vec3 d = normalize(vL); vec3 q = d*uR/1600.0 + vec3(uTime*0.006, 0.0, uTime*0.003);
-        float n = fbm(q, 6) + 0.35*fbm(q*3.0+5.0, 3);
-        float a = smoothstep(0.02, 0.38, n + (uCov-0.5)*0.7);
-        float day = smoothstep(-0.15, 0.25, dot(normalize(vDW), uSun));
-        vec3 c = mix(vec3(0.02,0.025,0.04), vec3(1.0,0.93,0.86)*1.4, day);
-        float fade = smoothstep(20.0, 300.0, length(vW));
-        a *= 0.85*fade;
-        gl_FragColor = vec4(c*a, a);
+        vec3 d = normalize(vL);
+        vec3 q = d*uR/1500.0 + vec3(uTime*0.004, 0.0, uTime*0.002);
+        vec3 w = vec3(gn(q*0.6), gn(q*0.6+5.2), gn(q*0.6+9.7));
+        vec3 qw = q + w*0.75;
+        float n = fbm(qw, 5);
+        float near = 1.0 - smoothstep(300.0, 2500.0, length(vW));
+        n += 0.22*gn(qw*5.3)*(0.4+0.6*near);
+        float c = n + (uCov-0.5)*0.8;
+        float a = smoothstep(0.0, 0.3, c);
+        if(a < 0.004) discard;
+        vec3 st = normalize(uSunL - d*dot(uSunL, d) + 1e-5);
+        float n2 = fbm(qw + st*0.16, 3);
+        float lightT = clamp(0.62 + (n - n2)*3.2 - c*0.35, 0.12, 1.25);
+        vec3 dW = normalize(vDW);
+        float sd = dot(dW, uSun);
+        float day = smoothstep(-0.16, 0.22, sd);
+        float dusk = (1.0 - smoothstep(0.0, 0.4, sd))*day;
+        vec3 lit = mix(vec3(0.36,0.4,0.5)*mix(vec3(1.0), uTint*2.0, 0.35), vec3(1.12,1.08,1.02), lightT);
+        lit = mix(lit, lit*vec3(1.25,0.72,0.45), dusk*0.85);
+        float below = step(length(uPC), uR);
+        lit *= mix(1.0, 0.68 + 0.32*lightT, below);
+        vec3 V = normalize(vW);
+        float fwd = pow(max(dot(V, uSun), 0.0), 10.0)*(1.0 - a)*day;
+        vec3 col = lit*day*1.25 + vec3(1.0,0.88,0.7)*fwd*1.8 + uTint*0.012;
+        a *= 0.94*smoothstep(15.0, 160.0, length(vW));
+        gl_FragColor = vec4(col*a, a);
       }`
   });
-  const m = new THREE.Mesh(new THREE.SphereGeometry(r, 192, 96), mat); m.frustumCulled = false; m.renderOrder = 3;
+  const m = new THREE.Mesh(new THREE.SphereGeometry(r, 256, 128), mat); m.frustumCulled = false; m.renderOrder = 3;
   return m;
 }
 
@@ -186,18 +206,19 @@ export function makeAurora(p) {
   const g = new THREE.Group();
   const mat = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
-    uniforms: { uTime: p.uni.uTime },
+    uniforms: { uTime: p.uni.uTime, uPC: p.uni.uPC, uRp: { value: p.R } },
     vertexShader: LOGV + `varying vec2 vUv; uniform float uTime; void main(){ vUv = uv; vec3 pp = position; float a = uv.x*6.2831; pp.xz *= 1.0 + 0.06*sin(a*5.0 + uTime*0.3) + 0.03*sin(a*13.0 - uTime*0.5); gl_Position = projectionMatrix*modelViewMatrix*vec4(pp,1.0);
       #include <logdepthbuf_vertex>
     }`,
-    fragmentShader: LOGF + `uniform float uTime; varying vec2 vUv; ${GLSL_NOISE}
+    fragmentShader: LOGF + `uniform float uTime; uniform vec3 uPC; uniform float uRp; varying vec2 vUv; ${GLSL_NOISE}
       void main(){
         #include <logdepthbuf_fragment>
         float a = vUv.x*6.2831; float rays = gn(vec3(cos(a)*40.0, sin(a)*40.0, uTime*0.25))*0.5+0.5;
         rays = pow(clamp(rays,0.0,1.0), 2.0)*(0.6+0.4*sin(vUv.x*900.0 + uTime));
         float v = clamp(vUv.y,0.0,1.0); float fall = smoothstep(0.0,0.12,v)*pow(1.0-v, 1.6);
         vec3 c = mix(vec3(0.1,1.0,0.5), vec3(0.6,0.2,1.0), smoothstep(0.35,1.0,v));
-        gl_FragColor = vec4(c*rays*fall*1.6, 1.0);
+        float fade = 1.0 - smoothstep(uRp*1.35, uRp*2.2, length(uPC));
+        gl_FragColor = vec4(c*rays*fall*1.6*fade, 1.0);
       }`
   });
   for (const s of [1, -1]) {

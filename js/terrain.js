@@ -39,8 +39,8 @@ export class Atlas {
   alloc(node) {
     let s = this.free.pop();
     if (s === undefined) { // evict the least recently visited unpinned node
-      let best = -1, bt = Infinity;
-      for (let i = 0; i < this.cap; i++) { const o = this.owner[i]; if (o && !o.pin && o.seen < bt && o.seen < this.frame - 30) { bt = o.seen; best = i; } }
+      let best = -1;
+      for (let k = 0; k < this.cap; k++) { this.hand = ((this.hand || 0) + 1) % this.cap; const o = this.owner[this.hand]; if (o && !o.pin && o.seen < this.frame - 20) { best = this.hand; break; } }
       if (best < 0) return -1;
       this.owner[best].slot = -1; s = best;
     }
@@ -73,14 +73,15 @@ function bakeMat(pt, seg, R, mask) {
       void main(){
         vec2 ij = floor(gl_FragCoord.xy) - uSlot;
         vec2 fc = uPatch.xy + ij/SEG*uPatch.z;
-        vec3 d = sph(cp(fc)); float h = HT(d);
+        gFW = uR*0.7854*uPatch.z/SEG;
+        vec3 d = sph(cp(fc)); float h = HT(d); if(h != h) h = 0.0;
         #ifdef MASK
           gl_FragColor = gM;
         #else
           float e = uPatch.z/SEG;
           vec3 d1 = sph(cp(fc+vec2(e,0.0))), d2 = sph(cp(fc+vec2(0.0,e)));
           vec3 p = d*(uR+h), p1 = d1*(uR+HT(d1)), p2 = d2*(uR+HT(d2));
-          vec3 n = normalize(cross(p1-p, p2-p)); if(dot(n,d) < 0.0) n = -n;
+          vec3 cr = cross(p1-p, p2-p); vec3 n = dot(cr,cr) > 1e-12 ? normalize(cr) : d; if(dot(n,d) < 0.0) n = -n;
           gl_FragColor = vec4(h, n);
         #endif
       }`
@@ -257,9 +258,9 @@ export class Terrain {
     for (let f = 0; f < 6; f++) visit(this.node(f, 0, 0, 0));
     // bake the most urgent pending nodes, a few per frame
     if (this.queue.size) {
-      const list = [...this.queue.values()].sort((a, b) => a.pr - b.pr); let k = 0;
-      for (const q of list) { if (k >= this.budget) break; this.queue.delete(q.n.key); if (q.n.slot >= 0) continue; if (A.bake(this.bm, q.n)) { k++; this.baked++; } }
-      if (this.queue.size > 400) this.queue.clear();
+      const list = [...this.queue.values()].sort((a, b) => a.pr - b.pr); let k = 0; const budget = Math.min(this.budget * 5, this.budget + Math.ceil(list.length * 0.35));
+      for (const q of list) { if (k >= budget) break; this.queue.delete(q.n.key); if (q.n.slot >= 0) continue; if (A.bake(this.bm, q.n)) { k++; this.baked++; } }
+      if (this.queue.size > 600) this.queue.clear();
     }
     // frustum cull and write instances
     this.group.updateMatrixWorld();

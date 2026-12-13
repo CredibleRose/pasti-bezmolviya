@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { umbrellaTree, willowTree } from './trees.js';
 
 let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
 const R = (a, b) => a + (b - a) * rnd();
@@ -6,7 +7,8 @@ const UP = new THREE.Vector3(0, 1, 0);
 function randDir(v) { const z = R(-1, 1), a = R(0, Math.PI * 2), s = Math.sqrt(1 - z * z); return v.set(Math.cos(a) * s, z, Math.sin(a) * s); }
 
 /* Props are lit by the global key light; this hides direct light on the planet's night side. */
-export function shadowify(mat, uni, rPlanet) {
+export function shadowify(mat, uni, rPlanet, opts = {}) {
+  const glow = opts.glow || 0;
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uPC = uni.uPC; sh.uniforms.uSunW = uni.uSunW; sh.uniforms.uRp = uni.uRp || { value: rPlanet };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWPx;').replace('#include <project_vertex>', `#include <project_vertex>
@@ -15,13 +17,15 @@ export function shadowify(mat, uni, rPlanet) {
         wpx = instanceMatrix*wpx;
       #endif
       vWPx = (modelMatrix*wpx).xyz;`);
+    if (glow) { sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aGlow; varying float vGlow;').replace('#include <project_vertex>', '#include <project_vertex>\n vGlow = aGlow;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vGlow;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += vColor.rgb*vGlow*' + glow.toFixed(2) + ';'); }
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vWPx; uniform vec3 uPC; uniform vec3 uSunW; uniform float uRp;').replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
       { vec3 m = vWPx - uPC; float b = dot(m, uSunW); float sh = 1.0;
         if(b < 0.0){ float d2 = dot(m,m) - b*b; sh = smoothstep(uRp*uRp*0.97, uRp*uRp*1.01, d2); }
         reflectedLight.directDiffuse *= sh; reflectedLight.directSpecular *= sh; }`)
       .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.rgb = min(gl_FragColor.rgb, vec3(30.0));');
   };
-  mat.customProgramCacheKey = () => 'shadowify';
+  mat.customProgramCacheKey = () => 'shadowify' + glow;
   return mat;
 }
 
@@ -71,14 +75,13 @@ function islandGeo() {
   g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.computeVertexNormals(); return g;
 }
 export function buildVireya(P, group, uni, focus = []) {
-  const { trunk, crown } = treeGeos();
-  const tMat = shadowify(new THREE.MeshStandardMaterial({ color: 0x3a2a33, roughness: 0.9 }), uni, P.R);
-  const cMat = shadowify(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.75, emissive: 0x1fd6c0, emissiveIntensity: 0.32, flatShading: true }), uni, P.R);
+  const vMat = shadowify(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide }), uni, P.R, { glow: 2.2 });
+  const giant = umbrellaTree(), small = willowTree();
   const trees = []; const d = new THREE.Vector3();
-  for (let i = 0; i < 9000 && trees.length < 1800; i++) {
+  for (let i = 0; i < 9000 && trees.length < 1000; i++) {
     randDir(d); const { h, s } = slopeAt(P, d);
     if (h < -30 || h > 420 || s > 0.35) continue;
-    const ht = R(45, 85); trees.push({ d: d.clone(), h, ht, cr: ht * R(0.32, 0.45), sp: R(0, 6) });
+    const ht = R(55, 95); trees.push({ d: d.clone(), h, ht, cr: ht * R(0.32, 0.45), sp: R(0, 6) });
   }
   // floating mountains
   const islands = []; P.islands = islands;
@@ -96,20 +99,16 @@ export function buildVireya(P, group, uni, focus = []) {
   islands.forEach((it, i) => im.setMatrixAt(i, placeOnSurface(m, it.d, it.radial, it.sp, it.s, it.s, it.s)));
   im.frustumCulled = false; group.add(im);
   // trees on island tops
+  const islandTrees = [];
   for (const it of islands) {
     const t1 = new THREE.Vector3().crossVectors(it.d, UP).normalize(), t2 = new THREE.Vector3().crossVectors(it.d, t1);
     const n = 3 + Math.floor(rnd() * 5);
-    for (let k = 0; k < n; k++) { const a = R(0, 6.28), r = R(0, 0.55) * it.s; const dd = it.d.clone().multiplyScalar(it.top).addScaledVector(t1, Math.cos(a) * r).addScaledVector(t2, Math.sin(a) * r).normalize(); const ht = R(16, 34); trees.push({ d: dd, h: it.top - P.R - 1, ht, cr: ht * R(0.32, 0.45), sp: R(0, 6) }); }
+    for (let k = 0; k < n; k++) { const a = R(0, 6.28), r = R(0, 0.55) * it.s; const dd = it.d.clone().multiplyScalar(it.top).addScaledVector(t1, Math.cos(a) * r).addScaledVector(t2, Math.sin(a) * r).normalize(); const ht = R(14, 30); islandTrees.push({ d: dd, h: it.top - P.R - 0.5, ht, sp: R(0, 6) }); }
   }
-  const tI = new THREE.InstancedMesh(trunk, tMat, trees.length), cI = new THREE.InstancedMesh(crown, cMat, trees.length);
-  const col = new THREE.Color();
-  trees.forEach((t, i) => {
-    const g = t.ht / 10;
-    tI.setMatrixAt(i, placeOnSurface(m, t.d, P.R + t.h - 1, t.sp, g * 1.1, t.ht, g * 1.1));
-    cI.setMatrixAt(i, placeOnSurface(m, t.d, P.R + t.h + t.ht * 0.92, t.sp, t.cr, t.cr, t.cr));
-    col.setHSL(rnd() < 0.7 ? R(0.44, 0.5) : R(0.78, 0.85), 0.55, R(0.18, 0.3)); cI.setColorAt(i, col);
-  });
-  tI.frustumCulled = cI.frustumCulled = false; group.add(tI, cI);
+  const tI = new THREE.InstancedMesh(giant, vMat, trees.length), sI = new THREE.InstancedMesh(small, vMat, islandTrees.length);
+  trees.forEach((t, i) => tI.setMatrixAt(i, placeOnSurface(m, t.d, P.R + t.h - 1, t.sp, t.ht, t.ht, t.ht)));
+  islandTrees.forEach((t, i) => sI.setMatrixAt(i, placeOnSurface(m, t.d, P.R + t.h, t.sp, t.ht, t.ht, t.ht)));
+  tI.frustumCulled = sI.frustumCulled = false; group.add(tI, sI);
   // hanging vines
   const v = [];
   for (const it of islands) {
@@ -118,7 +117,7 @@ export function buildVireya(P, group, uni, focus = []) {
   }
   const vg = new THREE.BufferGeometry(); vg.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
   const vines = new THREE.LineSegments(vg, new THREE.LineBasicMaterial({ color: 0x2bbfa8, transparent: true, opacity: 0.55 })); vines.frustumCulled = false; group.add(vines);
-  return { mats: [tMat, cMat, iMat] };
+  return { mats: [vMat, iMat] };
 }
 
 /* ---------------- Kryos: ice spires ---------------- */

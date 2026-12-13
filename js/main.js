@@ -8,7 +8,8 @@ import { Terrain, Atlas } from './terrain.js';
 import { makeSky, makeBlackHole, makeAtmosphere, makeClouds, makeAurora } from './space.js';
 import { buildVireya, buildKryos, buildKristalis, buildMechanos, shadowify } from './props.js';
 import { buildShip } from './ship.js';
-import { LocalScatter, jungleTreeGeo, plantGeo, shardGeo, rockGeo, greebleGeo, crystalGeo } from './scatter.js';
+import { LocalScatter, plantGeo, shardGeo, rockGeo, greebleGeo, crystalGeo } from './scatter.js';
+import { umbrellaTree, palmTree, willowTree } from './trees.js';
 
 const $ = (id) => document.getElementById(id);
 const statusEl = $('status');
@@ -24,6 +25,11 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure
 let dynScale = 1;
 const PR = () => Math.min(devicePixelRatio || 1, LOW ? 1 : 1.25) * dynScale;
 renderer.setPixelRatio(PR()); renderer.setSize(innerWidth, innerHeight, false);
+let shaderErr = '';
+renderer.debug.onShaderError = (gl, program, vs, fs) => {
+  const lg = ((gl.getShaderInfoLog(fs) || '') + (gl.getShaderInfoLog(vs) || '') + (gl.getProgramInfoLog(program) || '')).trim().split('\n')[0] || 'неизвестная ошибка';
+  console.error('Shader error:', lg); if (!shaderErr) { shaderErr = lg; statusEl.textContent = 'Ошибка шейдера (пришлите скрин): ' + lg; try { toast('Ошибка шейдера: ' + lg, 12); } catch (e) { } }
+};
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(66, innerWidth / innerHeight, 0.1, 3e6);
 scene.add(camera);
@@ -64,7 +70,7 @@ PLANETS.forEach((P, i) => {
   P.tiltQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), P.tilt);
   P.pos = V(); P.vel = V(); P.quat = new THREE.Quaternion(); P.qi = new THREE.Quaternion();
   P.group = new THREE.Group(); scene.add(P.group);
-  P.uni = { uPC: { value: V() }, uSunW: { value: V() }, uTime: TIME };
+  P.uni = { uPC: { value: V() }, uSunW: { value: V() }, uSunL: { value: V() }, uTime: TIME };
   const shared = { uR: { value: P.R }, uRa: { value: P.R + P.atm.h }, uH: { value: P.atm.h / 4 }, uFog: { value: new THREE.Vector3(...P.atm.fog) }, uFogK: { value: P.atm.fogK }, uSunCol: SUNCOL, uTime: TIME, uSunW: P.uni.uSunW, uPC: P.uni.uPC };
   P.terrain = new Terrain(P, P.group, shared, { atlas: ATLAS, seg: LOW ? 16 : 32, split: LOW ? 2.8 : 3.6, loct: LOW ? 2 : 4, minSpacing: LOW ? 1.4 : 0.75, budget: LOW ? 8 : 18, low: LOW });
   P.group.add(makeAtmosphere(P, LOW));
@@ -105,8 +111,12 @@ buildKristalis(PLANETS[5], PLANETS[5].group, PLANETS[5].uni);
   const C = (...h) => h.map(x => new THREE.Color(x));
   const sm = (P, o) => shadowify(new THREE.MeshStandardMaterial(o), P.uni, P.R);
   const [Pv, Pm, Po, Pk, Pi, Pc] = PLANETS;
+  const veg = shadowify(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide }), Pv.uni, Pv.R, { glow: 2.2 });
+  const tints = C(0xffffff, 0xe6fff4, 0xf4e8ff, 0xfff6e8, 0xdff4ff);
   Pv.scatter = new LocalScatter(Pv, Pv.group, [
-    { geo: jungleTreeGeo(), mat: sm(Pv, { color: 0xffffff, roughness: 0.8, emissive: 0x12b8a2, emissiveIntensity: 0.22 }), cell: 26, prob: 0.34, radius: LOW ? 600 : 950, max: LOW ? 1500 : 4500, scale: [16, 40], sink: 0.02, colors: C(0x1b6f5f, 0x2a5a2e, 0x1e7a6e, 0x5a2a6e, 0x245f48), filter: (h) => h > -30 && h < 560 },
+    { geo: umbrellaTree(), mat: veg, cell: 34, prob: 0.2, radius: LOW ? 600 : 950, max: LOW ? 600 : 1600, scale: [16, 36], sink: 0.01, colors: tints, filter: (h) => h > -30 && h < 560 },
+    { geo: palmTree(), mat: veg, cell: 24, prob: 0.2, radius: LOW ? 450 : 750, max: LOW ? 800 : 2200, scale: [9, 18], sink: 0.01, colors: tints, salt: 7, filter: (h) => h > -40 && h < 380 },
+    { geo: willowTree(), mat: veg, cell: 40, prob: 0.14, radius: LOW ? 400 : 650, max: LOW ? 300 : 800, scale: [10, 19], sink: 0.01, colors: tints, filter: (h) => h > -60 && h < 300 },
     { geo: plantGeo(), mat: sm(Pv, { color: 0xffffff, roughness: 0.6, emissive: 0x5ff6ff, emissiveIntensity: 0.9, flatShading: true }), cell: 7, prob: 0.3, radius: LOW ? 150 : 260, max: LOW ? 1200 : 4000, scale: [0.8, 3.4], pow: 2, colors: C(0x3fe8d8, 0xd85bff, 0x8cff6a, 0x5ab4ff) },
   ]);
   Pk.scatter = new LocalScatter(Pk, Pk.group, [{ geo: shardGeo(), mat: sm(Pk, { color: 0xd6f2ff, roughness: 0.12, metalness: 0.1, emissive: 0x2a74c8, emissiveIntensity: 0.18, flatShading: true }), cell: 16, prob: 0.3, radius: LOW ? 450 : 750, max: LOW ? 1200 : 3500, scale: [2, 10], pow: 2, tilt: 0.6, sink: 0.05 }]);
@@ -394,7 +404,7 @@ function frameUpdate(dt) {
   let nearP = null, nearD = 1e12;
   for (const P of PLANETS) {
     P.group.position.copy(P.pos).sub(camWorld); P.group.quaternion.copy(P.quat);
-    P.uni.uPC.value.copy(P.group.position); P.uni.uSunW.value.copy(P.pos).negate().normalize();
+    P.uni.uPC.value.copy(P.group.position); P.uni.uSunW.value.copy(P.pos).negate().normalize(); P.uni.uSunL.value.copy(P.uni.uSunW.value).applyQuaternion(P.qi);
     const dd = camWorld.distanceTo(P.pos); if (dd - P.R < nearD) { nearD = dd - P.R; nearP = P; }
   }
   ATLAS.frame++;

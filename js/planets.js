@@ -4,6 +4,7 @@ import * as N from './noise.js';
 /* ---------- GLSL height functions (selected per planet with #define PT) ---------- */
 export const GLSL_HEIGHT = /* glsl */`
 vec4 gM;
+float gFW = 0.0;
 #if PT == 0
 float HT(vec3 d){
   vec3 p = d*3600.0;
@@ -29,14 +30,16 @@ float HT(vec3 d){
   vec2 bc = floor(q/40.0); vec2 bl = q/40.0 - bc;
   float rB = hcell(vec3(bc, fid+7.0));
   float inb = smoothstep(0.12,0.15,min(bl.x,bl.y))*smoothstep(0.12,0.15,min(1.0-bl.x,1.0-bl.y));
-  float tall = rB > 0.55 ? pow((rB-0.55)/0.45, 2.0)*130.0 + 8.0 : 0.0;
-  float bld = inb*tall*smoothstep(28.0,36.0,e);
+  float tb = max(rB-0.55, 0.0)/0.45;
+  float tall = rB > 0.55 ? tb*tb*130.0 + 8.0 : 0.0;
+  float far = smoothstep(5.0, 12.0, gFW);
+  float bld = mix(inb*tall, 16.0, far)*smoothstep(28.0,36.0,e);
   vec2 pg = abs(fract(q/6.0)-0.5);
-  float grv = smoothstep(0.45,0.48,max(pg.x,pg.y))*0.5;
+  float grv = smoothstep(0.45,0.48,max(pg.x,pg.y))*0.5*(1.0-smoothstep(1.5,3.0,gFW));
   float eq = (1.0-smoothstep(0.04,0.046,abs(d.y)));
   float h = mix(plat+bld, -70.0, tr) - grv;
   h = mix(h, -260.0, eq);
-  gM = vec4(tr, bld/140.0, eq, rB);
+  gM = vec4(tr, bld/140.0, eq, mix(rB, 0.5, far));
   return h;
 }
 #elif PT == 2
@@ -56,7 +59,7 @@ float HT(vec3 d){
   float sp = 1.0-abs(gn(p/9.0+3.0)); sp = sp*sp; sp = sp*sp*sp;
   float spm = smoothstep(0.0,0.3, gn(p/250.0));
   gM = vec4(cv*cm, spm, c, r);
-  return c*180.0 + mts - cv*cm*45.0 + sp*spm*6.0 + fbm(p/40.0, LOCT)*4.0;
+  return c*180.0 + mts - cv*cm*45.0 + sp*spm*6.0*(1.0-smoothstep(2.0,5.0,gFW)) + fbm(p/40.0, LOCT)*4.0;
 }
 #elif PT == 4
 float HT(vec3 d){
@@ -109,19 +112,21 @@ export const GLSL_SHADE = /* glsl */`
   }
 #elif PT == 1
   { vec3 f3 = fuv(normalize(vDir)); vec2 q = f3.xy*uR;
-    vec2 pg = abs(fract(q/6.0)-0.5); float line = smoothstep(0.44,0.48,max(pg.x,pg.y));
+    vec2 fq = fwidth(q); float fw = max(fq.x, fq.y);
+    vec2 pg = abs(fract(q/6.0)-0.5); float line = smoothstep(0.44,0.48,max(pg.x,pg.y))*(1.0-smoothstep(0.8,2.5,fw));
     vec3 metal = mix(vec3(0.19,0.2,0.23), vec3(0.34,0.32,0.3), hcell(vec3(floor(q/6.0), f3.z)));
     alb = metal*(1.0-line*0.55); spec = 0.7; shin = 48.0;
     float wall = smoothstep(0.35,0.6,slope); float night = 1.0-day;
     vec2 wq = fract(vec2((q.x+q.y)/3.0, vH/3.2));
     float win = step(0.35,wq.x)*step(wq.x,0.75)*step(0.3,wq.y)*step(wq.y,0.7);
     float lit = step(0.5, hcell(vec3(floor((q.x+q.y)/3.0), floor(vH/3.2), f3.z+3.0)));
-    emi += vec3(1.0,0.7,0.38)*win*lit*wall*step(0.02,vM.y)*(0.35+2.2*night);
+    float wf = 1.0-smoothstep(0.7,2.0,max(fw, fwidth(vH)));
+    emi += vec3(1.0,0.7,0.38)*mix(0.14, win*lit, wf)*wall*step(0.02,vM.y)*(0.35+2.2*night);
     float tf = vM.x*(1.0-wall);
-    emi += vec3(0.2,0.8,1.0)*tf*smoothstep(0.42,0.5,abs(fract((q.x+q.y)/24.0)-0.5))*(0.8+2.0*night);
+    emi += vec3(0.2,0.8,1.0)*tf*mix(0.05, smoothstep(0.42,0.5,abs(fract((q.x+q.y)/24.0)-0.5)), 1.0-smoothstep(3.0,10.0,fw))*(0.8+2.0*night);
     emi += vec3(1.0,0.42,0.12)*vM.z*(0.7+0.3*sin(uTime*2.0+q.x*0.02))*(1.0-smoothstep(-255.0,-200.0,vH))*2.6;
     float rl = step(0.47,abs(fract(q.x/40.0)-0.5))*step(0.47,abs(fract(q.y/40.0)-0.5));
-    emi += vec3(0.3,0.9,1.0)*rl*(1.0-wall)*(1.0-vM.x)*(0.2+1.4*night);
+    emi += vec3(0.3,0.9,1.0)*mix(0.004, rl, 1.0-smoothstep(4.0,14.0,fw))*(1.0-wall)*(1.0-vM.x)*(0.2+1.4*night);
   }
 #elif PT == 2
   { float n1 = gn(p/12.0);
