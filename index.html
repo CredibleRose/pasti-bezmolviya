@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Система «Пасть Безмолвия»</title>
+<meta name="claude:search" content="Космическая песочница в браузере: звёздная система из шести разных планет, которые вращаются вокруг чёрной дыры с аккреционным диском и гравитационным линзированием. На солнечном ялике можно летать между планетами, бесшовно садиться на поверхность и выходить пешком. Планеты: светящиеся джунгли с парящими горами, планета-механизм с городом и орбитальным кольцом, океан с гигантскими волнами, ледяной мир с полярным сиянием, лавовый вулканический мир и розовая пустыня с кристаллами. Похоже на космический симулятор или исследовательскую игру.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Philosopher:wght@400;700&family=PT+Sans:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--ink:#f4ecdc;--dim:#bdb2a2;--acc:#f0bd6a;--glass:rgba(12,9,22,.78);--line:rgba(240,189,106,.26)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#030208;color:var(--ink);font:16px/1.5 "PT Sans",system-ui,sans-serif;overflow:hidden}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none}
+button{font:inherit;color:var(--ink);background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:9px 14px;cursor:pointer}
+button:hover{background:rgba(240,189,106,.16)}
+button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<canvas id="c" tabindex="0" aria-label="3D-сцена звёздной системы"></canvas>
+
+<style>
+#menu{position:fixed;left:16px;top:16px;max-height:calc(100% - 32px);width:min(420px,calc(100vw - 32px));overflow:auto;padding:22px 20px 18px;background:var(--glass);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:16px;z-index:6}
+#menu[hidden]{display:none}
+#menu h1{font:700 40px/1.04 Philosopher,Georgia,serif;margin:0 0 8px;color:#ffdcaa}
+#menu .sub{color:var(--dim);margin:0 0 16px}
+#menu h2{font:700 19px/1.2 Philosopher,Georgia,serif;margin:20px 0 10px;color:#ffdcaa}
+.pri{background:var(--acc);color:#1d1206;border-color:var(--acc);font-weight:700;width:100%}
+.pri:hover{background:#ffd08a}
+.pl{display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:4px 12px;align-items:start;padding:10px 0;border-top:1px solid rgba(255,255,255,.08)}
+.pl i{width:12px;height:12px;border-radius:50%;margin-top:6px}
+.pl b{font:700 18px/1.3 Philosopher,Georgia,serif}
+.pl p{margin:2px 0 0;color:var(--dim);font-size:14px;line-height:1.35}
+.pl button{min-height:40px;padding:6px 12px;font-size:14px}
+.keys{list-style:none;padding:0;margin:0;display:grid;gap:5px;color:var(--dim);font-size:15px}
+kbd{font:700 13px "PT Sans",sans-serif;color:var(--ink);background:rgba(255,255,255,.08);border:1px solid var(--line);border-radius:5px;padding:1px 6px}
+.opts{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}
+#status{font-size:14px;color:var(--dim);margin:12px 0 0}
+@media(max-width:700px){#menu{top:auto;left:8px;right:8px;bottom:8px;width:auto;max-height:66%;padding:16px}#menu h1{font-size:30px}}
+</style>
+<div id="menu">
+  <h1>Пасть Безмолвия</h1>
+  <p class="sub">Шесть планет на орбитах вокруг чёрной дыры. Ялик с «Астролябии» долетит до любой из них, а сесть можно прямо из космоса, без загрузок.</p>
+  <button id="bStart" class="pri">Начать полёт</button>
+  <h2>Планеты</h2>
+  <div id="plist"></div>
+  <h2>Управление</h2>
+  <ul class="keys">
+    <li>Мышь — руль (клик по сцене захватывает курсор)</li>
+    <li><kbd>W</kbd><kbd>S</kbd> — тяга, <kbd>A</kbd><kbd>D</kbd> — вбок, <kbd>Пробел</kbd><kbd>C</kbd> — вверх/вниз, <kbd>Q</kbd><kbd>E</kbd> — крен</li>
+    <li><kbd>Shift</kbd> — форсаж, <kbd>L</kbd> — автопосадка, <kbd>1</kbd>–<kbd>6</kbd> — автопилот к планете</li>
+    <li>После посадки <kbd>F</kbd> — выйти и гулять, у ялика снова <kbd>F</kbd> — сесть</li>
+    <li><kbd>V</kbd> — вид из кабины, <kbd>Esc</kbd> или <kbd>M</kbd> — это меню</li>
+  </ul>
+  <div class="opts"><button id="bQual">Качество: высокое</button></div>
+  <p id="status">Загружаем систему…</p>
+</div>
+
+<style>
+#hud{position:fixed;inset:0;pointer-events:none;z-index:4}
+#info{position:absolute;left:18px;top:14px;text-shadow:0 2px 10px rgba(0,0,0,.9)}
+#info b{display:block;font:700 26px/1.1 Philosopher,Georgia,serif;color:#ffdcaa}
+#info span{font-size:15px;color:var(--ink)}
+#hint{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);font-size:14px;background:rgba(10,8,18,.6);padding:6px 14px;border-radius:20px;white-space:nowrap;max-width:94vw;overflow:hidden;text-overflow:ellipsis}
+#toast{position:absolute;left:50%;top:22%;transform:translateX(-50%);font:700 22px/1.3 Philosopher,Georgia,serif;color:#ffdcaa;text-shadow:0 2px 14px rgba(0,0,0,.9);text-align:center;opacity:0;transition:opacity .5s;max-width:90vw}
+#cross{position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:rgba(255,236,205,.8)}
+#menuBtn{position:absolute;right:16px;top:14px;pointer-events:auto;background:var(--glass)}
+#fps{position:absolute;right:18px;bottom:18px;font-size:12px;color:var(--dim);text-shadow:0 1px 4px #000}
+.mk{position:absolute;transform:translate(-50%,-50%);font-size:13px;white-space:nowrap;text-shadow:0 1px 6px #000;display:none;pointer-events:none}
+.mk::before{content:"";display:block;width:10px;height:10px;margin:0 auto 3px;border:2px solid currentColor;border-radius:50%}
+#fade{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity 1.2s;z-index:5}
+.tb{position:absolute;pointer-events:auto;display:none;background:var(--glass);border-radius:50%;width:64px;height:64px;padding:0;font-size:14px}
+#stick{position:absolute;left:24px;bottom:64px;width:124px;height:124px;border-radius:50%;border:2px solid var(--line);background:rgba(10,8,18,.35);display:none}
+#knob{position:absolute;left:38px;top:38px;width:44px;height:44px;border-radius:50%;background:rgba(240,189,106,.55)}
+.touch #stick,.touch .tb{display:block}
+</style>
+<div id="hud" hidden>
+  <div id="info"><b id="loc"></b><span id="tel"></span></div>
+  <div id="marks"></div>
+  <div id="cross"></div>
+  <div id="toast"></div>
+  <div id="hint"></div>
+  <button id="menuBtn">Меню</button>
+  <div id="fps"></div>
+  <div id="stick"><div id="knob"></div></div>
+  <button class="tb" id="tUp" style="right:24px;bottom:170px">Вверх</button>
+  <button class="tb" id="tDn" style="right:24px;bottom:96px">Вниз</button>
+  <button class="tb" id="tAct" style="right:96px;bottom:96px">F</button>
+  <button class="tb" id="tLand" style="right:96px;bottom:170px">L</button>
+</div>
+<div id="fade"></div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
