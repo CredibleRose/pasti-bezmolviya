@@ -9,7 +9,9 @@ function randDir(v) { const z = R(-1, 1), a = R(0, Math.PI * 2), s = Math.sqrt(1
 /* Props are lit by the global key light; this hides direct light on the planet's night side. */
 export function shadowify(mat, uni, rPlanet, opts = {}) {
   const glow = opts.glow || 0;
-  mat.onBeforeCompile = (sh) => {
+  const prev = mat.onBeforeCompile;
+  mat.onBeforeCompile = (sh, r) => {
+    if (prev && prev !== THREE.Material.prototype.onBeforeCompile) prev(sh, r);
     sh.uniforms.uPC = uni.uPC; sh.uniforms.uSunW = uni.uSunW; sh.uniforms.uRp = uni.uRp || { value: rPlanet };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWPx;').replace('#include <project_vertex>', `#include <project_vertex>
       vec4 wpx = vec4(transformed, 1.0);
@@ -25,7 +27,7 @@ export function shadowify(mat, uni, rPlanet, opts = {}) {
         reflectedLight.directDiffuse *= sh; reflectedLight.directSpecular *= sh; }`)
       .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.rgb = min(gl_FragColor.rgb, vec3(30.0));');
   };
-  mat.customProgramCacheKey = () => 'shadowify' + glow;
+  mat.customProgramCacheKey = () => 'shadowify' + glow + (mat.userData.sk || '');
   return mat;
 }
 
